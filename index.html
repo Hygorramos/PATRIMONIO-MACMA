@@ -399,6 +399,7 @@ function normalizeAsset(a){
   if(!a.material&&mm)a.material=mm[1].trim();
   const aq=/Aquisição do ativo:\s*([^|]+)/i.exec(notes);
   if(!a.responsible&&aq)a.responsible=aq[1].trim();
+  if(normTxt(a.location)==="AUDITORIO")a.sector="SALA DE AUDITORIO";
   if(!a.category||a.category==="Outros")a.category=deriveCategory(a.name,a.material);
   return a;
 }
