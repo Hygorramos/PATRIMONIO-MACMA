@@ -1,4 +1,3 @@
-[index.html](https://github.com/user-attachments/files/28857148/index.html)
 <!DOCTYPE html>
 <html lang="pt-BR">
 <head>
@@ -99,6 +98,7 @@ button{font-family:inherit;cursor:pointer} input,select,textarea{font-family:inh
 .panel{background:var(--card);border:1px solid var(--line);border-radius:var(--r);padding:18px 20px;box-shadow:var(--shadow);margin-bottom:16px}
 .panel h3{font-size:15px;margin-bottom:16px;display:flex;align-items:center;gap:8px}
 .panel h3 small{font-weight:500;color:var(--muted-2);font-size:12px;font-family:'Inter'}
+#sector-bars{max-height:460px;overflow-y:auto;padding-right:6px}
 .barrow{display:flex;align-items:center;gap:12px;margin-bottom:11px}
 .barrow .nm{width:140px;font-size:13px;color:var(--text);font-weight:500;flex-shrink:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .bar-track{flex:1;height:9px;background:var(--line-2);border-radius:6px;overflow:hidden}
@@ -325,6 +325,7 @@ button{font-family:inherit;cursor:pointer} input,select,textarea{font-family:inh
         <div class="frow"><div class="field"><label>Categoria <span class="req">*</span></label><select id="i-cat"></select></div><div class="field"><label>Status <span class="req">*</span></label><select id="i-status"></select></div></div>
         <div class="frow"><div class="field"><label>Marca</label><input id="i-brand" placeholder="Ex.: Dell"></div><div class="field"><label>Modelo</label><input id="i-model" placeholder="Ex.: Latitude 5440"></div></div>
         <div class="frow one"><div class="field"><label>Nº de série / IMEI / Placa</label><input id="i-serial" placeholder="Ex.: ABC123"></div></div>
+        <div class="frow one"><div class="field"><label>Material do ativo</label><input id="i-material" placeholder="Ex.: Aço, Madeira/MDF, Eletrônico"></div></div>
       </div>
       <div class="fgroup"><div class="fgroup-title">Lotação &amp; responsabilidade</div>
         <div class="frow"><div class="field"><label>Setor</label><input id="i-sector" placeholder="Ex.: Financeiro" list="dl-sectors"></div><div class="field"><label>Responsável</label><input id="i-resp" placeholder="Ex.: João Silva" list="dl-resp"></div></div>
@@ -376,6 +377,31 @@ function fdate(s){ if(!s)return "—"; const d=new Date(s+"T00:00:00"); return i
 function parseValue(s){ if(!s)return null; const n=parseFloat(String(s).replace(/\./g,"").replace(",",".")); return isNaN(n)?null:n; }
 function statusCls(s){ return (STATUS_MAP[s]||{}).cls||"s-disp"; }
 function isRepeatableCode(code){ const c=(code||"").trim(); if(!c)return true; const n=c.normalize("NFD").replace(/[\u0300-\u036f]/g,"").toUpperCase().replace(/[^A-Z0-9]/g,""); return ["ST","SEMTOMBAMENTO","SEMTOMBO","SEMNUMERO","SEMPATRIMONIO"].includes(n); }
+
+function normTxt(s){ return (s||"").normalize("NFD").replace(/[\u0300-\u036f]/g,"").toUpperCase(); }
+function deriveCategory(name,material){
+  const n=normTxt(name), m=normTxt(material);
+  if(/AR CONDICIONADO|AR-CONDICIONADO/.test(n))return "Ar-condicionado";
+  if(/^(MESA|CADEIRA|ARMARIO|CAMA|BERCO|POLTRONA|LONGARINA|ESTANTE|GAVETEIRO|PRATELEIRA|SOFA|MACA|ESCADINHA|BIOMBO|ROUPEIRO|GUARDA VOLUMES|GUARDA-VOLUMES|BALCAO)/.test(n))return "Móveis";
+  if(/IMPRESSORA/.test(n))return "Impressoras";
+  if(/COMPUTADOR|NOTEBOOK|MICROCOMPUTADOR|\bCPU\b|TECLADO|\bMOUSE\b/.test(n))return "Informática";
+  if(/CELULAR|SMARTPHONE/.test(n))return "Celulares corporativos";
+  if(/ROTEADOR|SWITCH|ACCESS POINT/.test(n))return "Equipamentos de rede";
+  if(/VEICULO|AMBULANCIA|AUTOMOVEL|MOTOCICLETA/.test(n))return "Veículos";
+  if(/CADEIRA|MESA|ARMARIO|CAMA|BERCO|POLTRONA|LONGARINA|ESTANTE|GAVETEIRO|PRATELEIRA|SOFA|MACA|ESCADINHA|BIOMBO|ROUPEIRO|GUARDA VOLUMES|GUARDA-VOLUMES|BALCAO|ARQUIVO DE ACO|SUPORTE DE SORO|CARRINHO/.test(n))return "Móveis";
+  if(m.includes("MADEIRA")||m==="ACO")return "Móveis";
+  if(m.includes("ELETRONICO")||/TELEVIS|FREEZER|GELADEIRA|FRIGOBAR|BEBEDOURO|MICRO-ONDAS|MICROONDAS|VENTILADOR/.test(n))return "Eletrônicos";
+  return "Outros";
+}
+function normalizeAsset(a){
+  const notes=a.notes||"";
+  const mm=/Material do ativo:\s*([^|]+)/i.exec(notes);
+  if(!a.material&&mm)a.material=mm[1].trim();
+  const aq=/Aquisição do ativo:\s*([^|]+)/i.exec(notes);
+  if(!a.responsible&&aq)a.responsible=aq[1].trim();
+  if(!a.category||a.category==="Outros")a.category=deriveCategory(a.name,a.material);
+  return a;
+}
 function toast(m){ $("toast-msg").textContent=m; const t=$("toast"); t.classList.add("show"); clearTimeout(toast._t); toast._t=setTimeout(()=>t.classList.remove("show"),2400); }
 async function sha256(t){ const b=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(t)); return [...new Uint8Array(b)].map(x=>x.toString(16).padStart(2,"0")).join(""); }
 const genSalt=()=>Math.random().toString(36).slice(2)+Date.now().toString(36);
@@ -482,7 +508,7 @@ function flashSync(){ const c=$("sync-chip"); c.classList.add("busy"); $("sync-t
 function subscribeAssets(){
   if(unsubAssets)unsubAssets();
   unsubAssets=onSnapshot(collection(db,"assets"),(snap)=>{
-    assets=snap.docs.map(d=>({id:d.id,...d.data()}));
+    assets=snap.docs.map(d=>normalizeAsset({id:d.id,...d.data()}));
     $("boot").style.display="none";
     if(view==="dash"||view==="list")render(); flashSync();
   },(err)=>{ console.error(err); $("boot").style.display="none"; toast("Erro ao sincronizar (verifique as regras do Firestore)"); });
@@ -516,7 +542,7 @@ function renderDashboard(){
   $("donut").style.background=total?`conic-gradient(${segs.join(",")})`:"var(--line-2)";
   $("status-legend").innerHTML=STATUSES.map(s=>`<div class="leg"><span class="dot" style="background:${sc[s.id]}"></span><span class="nm">${s.id}</span><span class="vl">${sCounts[s.id]||0}</span></div>`).join("");
   const secCounts=countBy("sector",true), maxSec=Math.max(1,...Object.values(secCounts));
-  $("sector-bars").innerHTML=Object.keys(secCounts).length?Object.entries(secCounts).sort((a,b)=>b[1]-a[1]).slice(0,8).map(([k,v])=>`<div class="barrow"><div class="nm" title="${esc(k)}">${esc(k)}</div><div class="bar-track"><div class="bar-fill" style="width:${v/maxSec*100}%;background:linear-gradient(90deg,#C49A47,#8A621A)"></div></div><div class="vl">${v}</div></div>`).join(""):emptyMini("Cadastre itens para ver os setores");
+  $("sector-bars").innerHTML=Object.keys(secCounts).length?Object.entries(secCounts).sort((a,b)=>b[1]-a[1]).map(([k,v])=>`<div class="barrow"><div class="nm" title="${esc(k)}">${esc(k)}</div><div class="bar-track"><div class="bar-fill" style="width:${v/maxSec*100}%;background:linear-gradient(90deg,#C49A47,#8A621A)"></div></div><div class="vl">${v}</div></div>`).join(""):emptyMini("Cadastre itens para ver os setores");
   const recent=[...assets].sort((a,b)=>(b.createdAt||0)-(a.createdAt||0)).slice(0,6);
   $("recent").innerHTML=recent.length?recent.map(a=>`<div class="recent-item" onclick="openDetail('${a.id}')"><span class="ri-code">${esc(a.code||"—")}</span><div style="flex:1;min-width:0"><div class="ri-name">${esc(a.name)}</div><div class="ri-meta">${esc(a.category||"—")} · ${esc(a.sector||"sem setor")}</div></div><span class="pill ${statusCls(a.status)}"><span class="dot"></span>${esc(a.status)}</span></div>`).join(""):`<div class="empty" style="padding:30px 10px"><p style="margin-bottom:16px">Nenhum patrimônio cadastrado ainda.</p><div class="empty-actions"><button class="btn-primary" onclick="openForm()">+ Cadastrar primeiro item</button><button class="btn-gold" onclick="seedExamples()">Carregar exemplos</button></div></div>`;
 }
@@ -530,7 +556,7 @@ function rebuildSectorFilter(){ const sel=$("f-sector"),cur=sel.value; const sec
 function fillDatalist(id,f){ const v=[...new Set(assets.map(a=>a[f]).filter(Boolean))].sort(); $(id).innerHTML=v.map(x=>`<option value="${esc(x)}">`).join(""); }
 function getFiltered(){
   const q=$("search").value.trim().toLowerCase(), fc=$("f-cat").value, fs=$("f-status").value, fsec=$("f-sector").value, sort=$("f-sort").value;
-  let r=assets.filter(a=>{ if(fc&&a.category!==fc)return false; if(fs&&a.status!==fs)return false; if(fsec&&a.sector!==fsec)return false; if(q){ const b=[a.code,a.name,a.brand,a.model,a.serial,a.responsible,a.sector,a.location,a.category].join(" ").toLowerCase(); if(!b.includes(q))return false; } return true; });
+  let r=assets.filter(a=>{ if(fc&&a.category!==fc)return false; if(fs&&a.status!==fs)return false; if(fsec&&a.sector!==fsec)return false; if(q){ const b=[a.code,a.name,a.brand,a.model,a.serial,a.responsible,a.sector,a.location,a.category,a.material].join(" ").toLowerCase(); if(!b.includes(q))return false; } return true; });
   r.sort((a,b)=>{ if(sort==="name")return (a.name||"").localeCompare(b.name||"","pt"); if(sort==="recent")return (b.createdAt||0)-(a.createdAt||0); return (a.code||"~").localeCompare(b.code||"~","pt",{numeric:true}); });
   return r;
 }
@@ -544,16 +570,16 @@ function renderList(){
   box.innerHTML=list.map(cardHTML).join("");
 }
 function clearFilters(){ $("search").value="";["f-cat","f-status","f-sector"].forEach(id=>$(id).value=""); renderList(); }
-function cardHTML(a){ const cc=a.code?"code-badge":"code-badge empty"; return `<div class="acard" onclick="openDetail('${a.id}')"><div class="acard-top"><span class="${cc}">${esc(a.code||"sem código")}</span><span class="pill ${statusCls(a.status)}"><span class="dot"></span>${esc(a.status||"—")}</span></div><div class="acard-name">${esc(a.name)}</div><div class="acard-tags"><span class="tag">${esc(a.category||"Sem categoria")}</span>${a.brand?`<span class="tag"><b>${esc(a.brand)}</b>${a.model?" "+esc(a.model):""}</span>`:""}</div><div class="acard-foot"><span class="ff"><svg width="13" height="13" viewBox="0 0 16 16" fill="none"><circle cx="8" cy="5" r="3" stroke="currentColor" stroke-width="1.4"/><path d="M2.5 14a5.5 5.5 0 0111 0" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg><b>${esc(a.responsible||"Sem responsável")}</b></span><span class="ff"><svg width="13" height="13" viewBox="0 0 16 16" fill="none"><path d="M8 1.5c2.5 0 4.5 2 4.5 4.4C12.5 9.5 8 14.5 8 14.5S3.5 9.5 3.5 5.9C3.5 3.5 5.5 1.5 8 1.5z" stroke="currentColor" stroke-width="1.3"/><circle cx="8" cy="6" r="1.6" stroke="currentColor" stroke-width="1.3"/></svg>${esc(a.location||"—")}</span></div></div>`; }
+function cardHTML(a){ const cc=a.code?"code-badge":"code-badge empty"; return `<div class="acard" onclick="openDetail('${a.id}')"><div class="acard-top"><span class="${cc}">${esc(a.code||"sem código")}</span><span class="pill ${statusCls(a.status)}"><span class="dot"></span>${esc(a.status||"—")}</span></div><div class="acard-name">${esc(a.name)}</div><div class="acard-tags"><span class="tag">${esc(a.category||"Sem categoria")}</span>${a.brand?`<span class="tag"><b>${esc(a.brand)}</b>${a.model?" "+esc(a.model):""}</span>`:""}${a.material?`<span class="tag">${esc(a.material)}</span>`:""}</div><div class="acard-foot"><span class="ff"><svg width="13" height="13" viewBox="0 0 16 16" fill="none"><circle cx="8" cy="5" r="3" stroke="currentColor" stroke-width="1.4"/><path d="M2.5 14a5.5 5.5 0 0111 0" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg><b>${esc(a.responsible||"Sem responsável")}</b></span><span class="ff"><svg width="13" height="13" viewBox="0 0 16 16" fill="none"><path d="M8 1.5c2.5 0 4.5 2 4.5 4.4C12.5 9.5 8 14.5 8 14.5S3.5 9.5 3.5 5.9C3.5 3.5 5.5 1.5 8 1.5z" stroke="currentColor" stroke-width="1.3"/><circle cx="8" cy="6" r="1.6" stroke="currentColor" stroke-width="1.3"/></svg>${esc(a.location||"—")}</span></div></div>`; }
 
 /* ---------- detail ---------- */
 function openDetail(id){
   const a=assets.find(x=>x.id===id); if(!a)return;
   const f=(k,v,mono)=>`<div class="det-f"><div class="k">${k}</div><div class="v ${mono?"mono":""}">${v?esc(v):"—"}</div></div>`;
   const by=a.createdByName?`Cadastrado por ${esc(a.createdByName)}`:""; const ed=a.updatedByName?` · última edição por ${esc(a.updatedByName)}`:"";
-  $("detail-modal").innerHTML=`<div class="modal-head"><div class="mh-text"><h2>${esc(a.name)}</h2><div class="mh-sub"><span class="code-badge ${a.code?"":"empty"}">${esc(a.code||"sem código")}</span><span class="pill ${statusCls(a.status)}"><span class="dot"></span>${esc(a.status||"—")}</span></div></div><button class="x-close" onclick="closeModal('detail')">×</button></div><div class="modal-body"><div class="det-grid">${f("Categoria",a.category)}${f("Setor",a.sector)}${f("Marca",a.brand)}${f("Modelo",a.model)}${f("Nº de série / IMEI / Placa",a.serial,true)}${f("Responsável",a.responsible)}${f("Localização",a.location)}${f("Status",a.status)}${f("Data de aquisição",fdate(a.date))}${f("Valor",brl(a.value),true)}${f("Nota fiscal",a.nf,true)}${f("Fornecedor",a.supplier)}${a.notes?`<div class="det-f full"><div class="k">Observações</div><div class="v">${esc(a.notes)}</div></div>`:""}</div><div class="qr-box"><div class="qr-canvas" id="qr-canvas"></div><div class="qr-txt"><h4>Etiqueta digital</h4><p>Aponte a câmera do celular para o QR Code e veja os dados deste patrimônio na hora.</p></div></div>${(by||ed)?`<div class="det-meta">${by}${ed}</div>`:""}<div class="det-actions"><button class="btn-edit" onclick="openForm('${a.id}')"><svg width="15" height="15" viewBox="0 0 16 16" fill="none"><path d="M11.5 2.5l2 2L6 12l-2.5.5L4 10l7.5-7.5z" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></svg>Editar</button><button class="btn-del" onclick="deleteAsset('${a.id}')"><svg width="15" height="15" viewBox="0 0 16 16" fill="none"><path d="M3 4h10M6 4V2.5h4V4M5 4l.6 9h4.8L11 4" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>Excluir</button></div></div>`;
+  $("detail-modal").innerHTML=`<div class="modal-head"><div class="mh-text"><h2>${esc(a.name)}</h2><div class="mh-sub"><span class="code-badge ${a.code?"":"empty"}">${esc(a.code||"sem código")}</span><span class="pill ${statusCls(a.status)}"><span class="dot"></span>${esc(a.status||"—")}</span></div></div><button class="x-close" onclick="closeModal('detail')">×</button></div><div class="modal-body"><div class="det-grid">${f("Categoria",a.category)}${f("Material",a.material)}${f("Setor",a.sector)}${f("Marca",a.brand)}${f("Modelo",a.model)}${f("Nº de série / IMEI / Placa",a.serial,true)}${f("Responsável",a.responsible)}${f("Localização",a.location)}${f("Status",a.status)}${f("Data de aquisição",fdate(a.date))}${f("Valor",brl(a.value),true)}${f("Nota fiscal",a.nf,true)}${f("Fornecedor",a.supplier)}${a.notes?`<div class="det-f full"><div class="k">Observações</div><div class="v">${esc(a.notes)}</div></div>`:""}</div><div class="qr-box"><div class="qr-canvas" id="qr-canvas"></div><div class="qr-txt"><h4>Etiqueta digital</h4><p>Aponte a câmera do celular para o QR Code e veja os dados deste patrimônio na hora.</p></div></div>${(by||ed)?`<div class="det-meta">${by}${ed}</div>`:""}<div class="det-actions"><button class="btn-edit" onclick="openForm('${a.id}')"><svg width="15" height="15" viewBox="0 0 16 16" fill="none"><path d="M11.5 2.5l2 2L6 12l-2.5.5L4 10l7.5-7.5z" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></svg>Editar</button><button class="btn-del" onclick="deleteAsset('${a.id}')"><svg width="15" height="15" viewBox="0 0 16 16" fill="none"><path d="M3 4h10M6 4V2.5h4V4M5 4l.6 9h4.8L11 4" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>Excluir</button></div></div>`;
   openModal("detail");
-  const txt=`PATRIMÔNIO ${a.code||"(sem código)"}\nNome: ${a.name}\nCategoria: ${a.category||"-"}\nMarca/Modelo: ${[a.brand,a.model].filter(Boolean).join(" ")||"-"}\nSérie: ${a.serial||"-"}\nSetor: ${a.sector||"-"}\nResponsável: ${a.responsible||"-"}\nLocal: ${a.location||"-"}\nStatus: ${a.status||"-"}`;
+  const txt=`PATRIMÔNIO ${a.code||"(sem código)"}\nNome: ${a.name}\nCategoria: ${a.category||"-"}\nMarca/Modelo: ${[a.brand,a.model].filter(Boolean).join(" ")||"-"}\nSérie: ${a.serial||"-"}\nMaterial: ${a.material||"-"}\nSetor: ${a.sector||"-"}\nResponsável: ${a.responsible||"-"}\nLocal: ${a.location||"-"}\nStatus: ${a.status||"-"}`;
   const box=$("qr-canvas");
   try{ if(typeof QRious!=="undefined"){ const c=document.createElement("canvas"); new QRious({element:c,value:txt,size:200,level:"M",foreground:"#0F2433",background:"#ffffff"}); box.appendChild(c); } else box.innerHTML='<div class="qr-fallback">QR indisponível</div>'; }catch(e){ box.innerHTML='<div class="qr-fallback">QR indisponível</div>'; }
 }
@@ -565,7 +591,7 @@ function openForm(id){
   $("save-label").textContent=a?"Salvar alterações":"Salvar patrimônio";
   $("i-code").value=a?(a.code||""):""; $("i-code").style.borderColor="";
   $("i-name").value=a?.name||""; $("i-cat").value=a?.category||"Informática"; $("i-status").value=a?.status||"Em uso";
-  $("i-brand").value=a?.brand||""; $("i-model").value=a?.model||""; $("i-serial").value=a?.serial||"";
+  $("i-brand").value=a?.brand||""; $("i-model").value=a?.model||""; $("i-serial").value=a?.serial||""; $("i-material").value=a?.material||"";
   $("i-sector").value=a?.sector||""; $("i-resp").value=a?.responsible||""; $("i-loc").value=a?.location||"";
   $("i-date").value=a?.date||""; $("i-value").value=a?.value!=null?Number(a.value).toLocaleString("pt-BR",{minimumFractionDigits:2}):"";
   $("i-nf").value=a?.nf||""; $("i-supplier").value=a?.supplier||""; $("i-notes").value=a?.notes||"";
@@ -585,7 +611,7 @@ async function saveAsset(){
   $("i-name").style.borderColor="";
   if(!name){ toast("Informe o nome do item"); $("i-name").focus(); $("i-name").style.borderColor="var(--bad)"; return; }
   if(!isRepeatableCode(code) && assets.some(x=>(x.code||"").toLowerCase()===code.toLowerCase() && x.id!==editingId)){ toast("Já existe um item com o código "+code); $("i-code").focus(); $("i-code").style.borderColor="var(--bad)"; return; }
-  const data={ name,code,category:$("i-cat").value,status:$("i-status").value,brand:$("i-brand").value.trim(),model:$("i-model").value.trim(),serial:$("i-serial").value.trim(),sector:$("i-sector").value.trim(),responsible:$("i-resp").value.trim(),location:$("i-loc").value.trim(),date:$("i-date").value,value:parseValue($("i-value").value),nf:$("i-nf").value.trim(),supplier:$("i-supplier").value.trim(),notes:$("i-notes").value.trim() };
+  const data={ name,code,category:$("i-cat").value,status:$("i-status").value,brand:$("i-brand").value.trim(),model:$("i-model").value.trim(),serial:$("i-serial").value.trim(),material:$("i-material").value.trim(),sector:$("i-sector").value.trim(),responsible:$("i-resp").value.trim(),location:$("i-loc").value.trim(),date:$("i-date").value,value:parseValue($("i-value").value),nf:$("i-nf").value.trim(),supplier:$("i-supplier").value.trim(),notes:$("i-notes").value.trim() };
   try{
     if(editingId){ await updateDoc(doc(db,"assets",editingId),{...data,updatedByName:currentUser.name,updatedAt:Date.now()}); toast("Alterações salvas"); }
     else{ await addDoc(collection(db,"assets"),{...data,createdByName:currentUser.name,createdAt:Date.now()}); toast("Patrimônio cadastrado"); }
@@ -623,7 +649,7 @@ async function seedExamples(){
 /* ---------- export / import ---------- */
 function exportCSV(){
   if(assets.length===0){ toast("Nada para exportar ainda"); return; }
-  const cols=[["code","Código"],["name","Nome"],["category","Categoria"],["brand","Marca"],["model","Modelo"],["serial","Nº Série"],["sector","Setor"],["responsible","Responsável"],["location","Localização"],["status","Status"],["date","Data aquisição"],["value","Valor (R$)"],["nf","Nota fiscal"],["supplier","Fornecedor"],["notes","Observações"]];
+  const cols=[["code","Código"],["name","Nome"],["category","Categoria"],["material","Material"],["brand","Marca"],["model","Modelo"],["serial","Nº Série"],["sector","Setor"],["responsible","Responsável"],["location","Localização"],["status","Status"],["date","Data aquisição"],["value","Valor (R$)"],["nf","Nota fiscal"],["supplier","Fornecedor"],["notes","Observações"]];
   const q=v=>'"'+String(v==null?"":v).replace(/"/g,'""')+'"';
   const head=cols.map(c=>q(c[1])).join(";");
   const rows=getFiltered().map(a=>cols.map(c=>{ let v=a[c[0]]; if(c[0]==="value"&&v!=null)v=Number(v).toFixed(2).replace(".",","); if(c[0]==="date")v=fdate(v); return q(v); }).join(";"));
@@ -644,16 +670,17 @@ function importCSV(input){
       const rows=parseCSV(text,delim).filter(r=>r.some(c=>String(c).trim()!==""));
       if(rows.length<2){ toast("Arquivo vazio ou inválido"); input.value=""; return; }
       const head=rows[0].map(h=>String(h).trim().toLowerCase()), col=(...n)=>{ for(const x of n){ const i=head.indexOf(x); if(i>=0)return i; } return -1; };
-      const idx={code:col("código","codigo"),name:col("nome"),category:col("categoria"),brand:col("marca"),model:col("modelo"),serial:col("nº série","n° série","nº serie","serie","série"),sector:col("setor"),responsible:col("responsável","responsavel"),location:col("localização","localizacao"),status:col("status"),date:col("data aquisição","data aquisicao","data"),value:col("valor (r$)","valor"),nf:col("nota fiscal","nf"),supplier:col("fornecedor"),notes:col("observações","observacoes","obs")};
+      const idx={code:col("código","codigo"),name:col("nome"),category:col("categoria"),material:col("material","material do ativo"),brand:col("marca"),model:col("modelo"),serial:col("nº série","n° série","nº serie","serie","série"),sector:col("setor"),responsible:col("responsável","responsavel"),location:col("localização","localizacao"),status:col("status"),date:col("data aquisição","data aquisicao","data"),value:col("valor (r$)","valor"),nf:col("nota fiscal","nf"),supplier:col("fornecedor"),notes:col("observações","observacoes","obs")};
       if(idx.code<0||idx.name<0){ toast("O arquivo precisa ter as colunas Código e Nome"); input.value=""; return; }
       const cell=(r,i)=>i>=0&&i<r.length?String(r[i]).trim():"";
       const seen=new Set(assets.map(a=>(a.code||"").toLowerCase()));
       const toAdd=[]; let skipped=0; const now=Date.now();
       rows.slice(1).forEach((r,k)=>{
         const code=cell(r,idx.code), name=cell(r,idx.name); if(!name){ skipped++; return; }
+        if(!isRepeatableCode(code))seen.add(code.toLowerCase());
         if(!isRepeatableCode(code) && seen.has(code.toLowerCase())){ skipped++; return; }
         if(!isRepeatableCode(code))seen.add(code.toLowerCase());
-        toAdd.push({createdAt:now+k,createdByName:currentUser?currentUser.name:"importação",code,name,category:cell(r,idx.category)||"Outros",status:cell(r,idx.status)||"Em uso",brand:cell(r,idx.brand),model:cell(r,idx.model),serial:cell(r,idx.serial),sector:cell(r,idx.sector),responsible:cell(r,idx.responsible),location:cell(r,idx.location),date:parseBRDate(cell(r,idx.date)),value:parseValue(cell(r,idx.value)),nf:cell(r,idx.nf),supplier:cell(r,idx.supplier),notes:cell(r,idx.notes)});
+        toAdd.push({createdAt:now+k,createdByName:currentUser?currentUser.name:"importação",code,name,category:(!cell(r,idx.category)||cell(r,idx.category)==="Outros")?deriveCategory(name,cell(r,idx.material)||((/Material do ativo:\s*([^|]+)/i.exec(cell(r,idx.notes))||[])[1]||"").trim()):cell(r,idx.category),material:cell(r,idx.material)||((/Material do ativo:\s*([^|]+)/i.exec(cell(r,idx.notes))||[])[1]||"").trim(),status:cell(r,idx.status)||"Em uso",brand:cell(r,idx.brand),model:cell(r,idx.model),serial:cell(r,idx.serial),sector:cell(r,idx.sector),responsible:cell(r,idx.responsible),location:cell(r,idx.location),date:parseBRDate(cell(r,idx.date)),value:parseValue(cell(r,idx.value)),nf:cell(r,idx.nf),supplier:cell(r,idx.supplier),notes:cell(r,idx.notes)});
       });
       // grava em lotes de 400
       for(let i=0;i<toAdd.length;i+=400){ const batch=writeBatch(db); toAdd.slice(i,i+400).forEach(d=>batch.set(doc(collection(db,"assets")),d)); await batch.commit(); }
